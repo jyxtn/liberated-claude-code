@@ -1,7 +1,6 @@
 """CLI for claude-with - ephemeral switching for Claude Code."""
 
 import atexit
-import importlib.util
 import os
 import socket
 import subprocess
@@ -17,15 +16,16 @@ from .keys import get_api_key
 from .providers import Provider, ProviderConfig
 
 
-def _resolve_proxy_dir() -> Path | None:
-    """Find the directory containing the installed api/ package.
+def _resolve_venv_bin() -> Path | None:
+    """Find the bin/ directory of the virtualenv this code runs in.
 
-    Returns the parent directory of api/ (typically site-packages),
-    or None if the api package cannot be located.
+    Works for both uv tool installs and plain venv installs because it
+    derives the location from sys.prefix rather than PATH. Returns None
+    when running under the system Python (no venv detected).
     """
-    spec = importlib.util.find_spec("api")
-    if spec and spec.submodule_search_locations:
-        return Path(spec.submodule_search_locations[0]).parent
+    bin_dir = Path(sys.prefix) / "bin"
+    if (bin_dir / "uvicorn").exists():
+        return bin_dir
     return None
 
 
@@ -47,18 +47,22 @@ def _wait_for_proxy(port: int, timeout: float = 15.0) -> bool:
 
 
 def _start_ephemeral_proxy(
-    proxy_dir: Path,
     port: int,
     proxy_env: dict[str, str],
     mode: str = "installed",
+    proxy_dir: Path | None = None,
 ) -> subprocess.Popen:
+    proxy_env = dict(proxy_env)
     if mode == "dev":
+        uvicorn = "uvicorn"
+        if venv_bin := _resolve_venv_bin():
+            proxy_env["PATH"] = f"{venv_bin}{os.pathsep}{proxy_env.get('PATH', '')}"
         cmd = [
             "uv",
             "run",
             "--directory",
             str(proxy_dir),
-            "uvicorn",
+            uvicorn,
             "server:app",
             "--host",
             "127.0.0.1",
@@ -67,17 +71,27 @@ def _start_ephemeral_proxy(
         ]
         cwd = None
     else:
+        uvicorn = "uvicorn"
+        if venv_bin := _resolve_venv_bin():
+            proxy_env["PATH"] = f"{venv_bin}{os.pathsep}{proxy_env.get('PATH', '')}"
+            uvicorn = str(venv_bin / "uvicorn")
         cmd = [
-            "uvicorn",
+            uvicorn,
             "api.app:app",
             "--host",
             "127.0.0.1",
             "--port",
             str(port),
         ]
-        cwd = str(proxy_dir)
+        cwd = None
 
-    proc = subprocess.Popen(cmd, env=proxy_env, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        cmd,
+        env=proxy_env,
+        cwd=cwd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
     def _cleanup() -> None:
         if proc.poll() is None:
@@ -195,44 +209,30 @@ def _launch(
             if openai_compat_base_url:
                 env["OPENAI_COMPAT_BASE_URL"] = openai_compat_base_url
 
+        proxy_env = _build_proxy_env(
+            os.environ.copy(),
+            provider_config,
+            models,
+            provider_api_key,
+            openai_compat_base_url,
+        )
+        port = _find_free_port()
+        print(f"  Starting proxy on port {port}...")
         if config.proxy_project_path:
             # Dev override: run from source with uv run
-            port = _find_free_port()
-            proxy_env = _build_proxy_env(
-                os.environ.copy(),
-                provider_config,
-                models,
-                provider_api_key,
-                openai_compat_base_url,
-            )
-            print(f"  Starting proxy on port {port}...")
             _start_ephemeral_proxy(
-                Path(config.proxy_project_path).expanduser(), port, proxy_env, mode="dev"
+                port,
+                proxy_env,
+                mode="dev",
+                proxy_dir=Path(config.proxy_project_path).expanduser(),
             )
-            if not _wait_for_proxy(port):
-                print("✗ Proxy failed to start")
-                sys.exit(1)
-            proxy_url = f"http://127.0.0.1:{port}"
         else:
-            # Auto-discover proxy from installed package
-            proxy_dir = _resolve_proxy_dir()
-            if not proxy_dir:
-                print("✗ Cannot locate proxy server. Install the package or set proxy.project_path in config.")
-                sys.exit(1)
-            port = _find_free_port()
-            proxy_env = _build_proxy_env(
-                os.environ.copy(),
-                provider_config,
-                models,
-                provider_api_key,
-                openai_compat_base_url,
-            )
-            print(f"  Starting proxy on port {port}...")
-            _start_ephemeral_proxy(proxy_dir, port, proxy_env, mode="installed")
-            if not _wait_for_proxy(port):
-                print("✗ Proxy failed to start")
-                sys.exit(1)
-            proxy_url = f"http://127.0.0.1:{port}"
+            # Installed package: api.app ships in this venv
+            _start_ephemeral_proxy(port, proxy_env, mode="installed")
+        if not _wait_for_proxy(port):
+            print("✗ Proxy failed to start")
+            sys.exit(1)
+        proxy_url = f"http://127.0.0.1:{port}"
 
         env["ANTHROPIC_BASE_URL"] = proxy_url
         env["ANTHROPIC_API_KEY"] = "freecc"
@@ -249,10 +249,14 @@ def _launch(
     if large_model := models.get_large():
         env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = _with_provider_prefix(large_model, prefix)
     if medium_model := models.get_medium():
-        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = _with_provider_prefix(medium_model, prefix)
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = _with_provider_prefix(
+            medium_model, prefix
+        )
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = _with_provider_prefix(medium_model, prefix)
     if small_model := models.get_small():
-        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = _with_provider_prefix(small_model, prefix)
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = _with_provider_prefix(
+            small_model, prefix
+        )
 
     # Resolve command
     cmd = command or "claude"

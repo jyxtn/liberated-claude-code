@@ -1,7 +1,6 @@
 """Tests for cli/ module."""
 
 import asyncio
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -600,32 +599,22 @@ class TestCLISessionManager:
 # --- Proxy Auto-Discovery Tests ---
 
 
-class TestResolveProxyDir:
-    def test_finds_api_package(self):
-        from claude_with.cli import _resolve_proxy_dir
+class TestResolveVenvBin:
+    def test_returns_bin_when_uvicorn_present(self):
+        from claude_with.cli import _resolve_venv_bin
 
-        fake_spec = importlib.util.spec_from_file_location("api", "/fake/site-packages/api/__init__.py")
-        fake_spec.submodule_search_locations = ["/fake/site-packages/api"]
+        with patch("claude_with.cli.Path.exists", return_value=True):
+            result = _resolve_venv_bin()
+        assert result is not None
+        assert result.name == "bin"
 
-        with patch("claude_with.cli.importlib.util.find_spec", return_value=fake_spec):
-            result = _resolve_proxy_dir()
-        assert result == Path("/fake/site-packages")
+    def test_returns_none_when_uvicorn_missing(self):
+        """Hostile: a venv without uvicorn installed must not be trusted,
+        because spawning bare 'uvicorn' would crash with FileNotFoundError."""
+        from claude_with.cli import _resolve_venv_bin
 
-    def test_returns_none_when_api_not_found(self):
-        from claude_with.cli import _resolve_proxy_dir
-
-        with patch("claude_with.cli.importlib.util.find_spec", return_value=None):
-            result = _resolve_proxy_dir()
-        assert result is None
-
-    def test_returns_none_when_no_submodule_search_locations(self):
-        from claude_with.cli import _resolve_proxy_dir
-
-        fake_spec = importlib.util.spec_from_file_location("api", "/fake/api/__init__.py")
-        fake_spec.submodule_search_locations = None
-
-        with patch("claude_with.cli.importlib.util.find_spec", return_value=fake_spec):
-            result = _resolve_proxy_dir()
+        with patch("claude_with.cli.Path.exists", return_value=False):
+            result = _resolve_venv_bin()
         assert result is None
 
 
@@ -633,10 +622,12 @@ class TestStartEphemeralProxy:
     def test_installed_mode_runs_uvicorn_directly(self):
         from claude_with.cli import _start_ephemeral_proxy
 
-        with patch("claude_with.cli.subprocess.Popen") as mock_popen:
+        with (
+            patch("claude_with.cli.subprocess.Popen") as mock_popen,
+            patch("claude_with.cli._resolve_venv_bin", return_value=None),
+        ):
             mock_popen.return_value = MagicMock()
             _start_ephemeral_proxy(
-                Path("/fake/site-packages"),
                 9999,
                 {"MODEL": "test"},
                 mode="installed",
@@ -650,16 +641,42 @@ class TestStartEphemeralProxy:
         assert "--port" in cmd
         assert "9999" in cmd
 
+    def test_installed_mode_uses_abs_uvicorn_from_venv(self):
+        """Hostile: the real failure was FileNotFoundError because bare
+        'uvicorn' is not on PATH under a uv tool install. The launched
+        command must use the venv's absolute uvicorn path."""
+        from claude_with.cli import _start_ephemeral_proxy
+
+        with (
+            patch("claude_with.cli.subprocess.Popen") as mock_popen,
+            patch(
+                "claude_with.cli._resolve_venv_bin", return_value=Path("/fake/venv/bin")
+            ),
+        ):
+            mock_popen.return_value = MagicMock()
+            _start_ephemeral_proxy(
+                9999,
+                {"MODEL": "test", "PATH": "/usr/bin"},
+                mode="installed",
+            )
+        call_args = mock_popen.call_args
+        cmd = call_args[0][0]
+        assert cmd[0] == "/fake/venv/bin/uvicorn"
+        assert call_args[1]["env"]["PATH"].startswith("/fake/venv/bin")
+
     def test_dev_mode_runs_uv_run(self):
         from claude_with.cli import _start_ephemeral_proxy
 
-        with patch("claude_with.cli.subprocess.Popen") as mock_popen:
+        with (
+            patch("claude_with.cli.subprocess.Popen") as mock_popen,
+            patch("claude_with.cli._resolve_venv_bin", return_value=None),
+        ):
             mock_popen.return_value = MagicMock()
             _start_ephemeral_proxy(
-                Path("/home/user/proj"),
                 9999,
                 {"MODEL": "test"},
                 mode="dev",
+                proxy_dir=Path("/home/user/proj"),
             )
         call_args = mock_popen.call_args
         cmd = call_args[0][0]
@@ -669,24 +686,29 @@ class TestStartEphemeralProxy:
         assert "/home/user/proj" in cmd
         assert "server:app" in cmd
 
-    def test_installed_mode_cwd_set_to_proxy_dir(self):
+    def test_installed_mode_has_no_cwd_dependency(self):
+        """Hostile: the old code set cwd to site-packages, where the server
+        cannot find its own modules. Installed mode must not depend on cwd."""
         from claude_with.cli import _start_ephemeral_proxy
 
-        with patch("claude_with.cli.subprocess.Popen") as mock_popen:
+        with (
+            patch("claude_with.cli.subprocess.Popen") as mock_popen,
+            patch("claude_with.cli._resolve_venv_bin", return_value=None),
+        ):
             mock_popen.return_value = MagicMock()
             _start_ephemeral_proxy(
-                Path("/fake/site-packages"),
                 9999,
                 {"MODEL": "test"},
                 mode="installed",
             )
         call_args = mock_popen.call_args
-        assert call_args[1].get("cwd") == "/fake/site-packages"
+        assert call_args[1].get("cwd") is None
 
 
 class TestLaunchProxyDiscovery:
-    def test_no_proxy_path_auto_discovers(self):
-        """When proxy_project_path is not set, _launch should use auto-discovery."""
+    def test_no_proxy_path_uses_installed_mode(self):
+        """When proxy_project_path is not set, _launch should use the
+        installed package (api.app ships in the same venv)."""
         from claude_with.cli import _launch
         from claude_with.config import Config, ModelTier
         from claude_with.providers import Provider
@@ -694,38 +716,28 @@ class TestLaunchProxyDiscovery:
         config = Config()
         config.proxy_project_path = None
 
-        with patch("claude_with.cli._resolve_proxy_dir", return_value=Path("/discovered/site-packages")), \
-             patch("claude_with.cli._find_free_port", return_value=9999), \
-             patch("claude_with.cli._wait_for_proxy", return_value=True), \
-             patch("claude_with.cli._start_ephemeral_proxy") as mock_start, \
-             patch("claude_with.cli._build_proxy_env", return_value={}), \
-             patch("claude_with.cli._resolve_models") as mock_models, \
-             patch("claude_with.cli.Config.load", return_value=config), \
-             patch("claude_with.cli.get_api_key", return_value="testkey"), \
-             patch("claude_with.cli.subprocess.run") as mock_run:
+        with (
+            patch("claude_with.cli._find_free_port", return_value=9999),
+            patch("claude_with.cli._wait_for_proxy", return_value=True),
+            patch("claude_with.cli._start_ephemeral_proxy") as mock_start,
+            patch("claude_with.cli._build_proxy_env", return_value={}),
+            patch("claude_with.cli._resolve_models") as mock_models,
+            patch("claude_with.cli.Config.load", return_value=config),
+            patch("claude_with.cli.get_api_key", return_value="testkey"),
+            patch("claude_with.cli.subprocess.run") as mock_run,
+        ):
             mock_run.return_value = MagicMock(returncode=0)
-            mock_models.return_value = ModelTier(large="glm5.1", medium="kimi-k2.5", small="step-3.5-flash")
+            mock_models.return_value = ModelTier(
+                large="glm5.1", medium="kimi-k2.5", small="step-3.5-flash"
+            )
             with pytest.raises(SystemExit):
-                _launch("ollama", Provider.OLLAMA_CLOUD, None, None, None, None, None, [])
+                _launch(
+                    "ollama", Provider.OLLAMA_CLOUD, None, None, None, None, None, []
+                )
 
         mock_start.assert_called_once()
-        assert mock_start.call_args[0][0] == Path("/discovered/site-packages")
         assert mock_start.call_args[1].get("mode") == "installed"
-
-    def test_no_proxy_path_no_api_package_exits(self):
-        """When proxy_project_path is not set and api package not found, exit with error."""
-        from claude_with.cli import _launch
-        from claude_with.config import Config
-        from claude_with.providers import Provider
-
-        config = Config()
-        config.proxy_project_path = None
-
-        with patch("claude_with.cli._resolve_proxy_dir", return_value=None), \
-             patch("claude_with.cli.Config.load", return_value=config), \
-             patch("claude_with.cli.get_api_key", return_value="testkey"), \
-             pytest.raises(SystemExit):
-            _launch("ollama", Provider.OLLAMA_CLOUD, None, None, None, None, None, [])
+        assert mock_start.call_args[0][0] == 9999
 
     def test_proxy_path_override_uses_dev_mode(self):
         """When proxy_project_path is set, _launch should use dev mode."""
@@ -736,18 +748,24 @@ class TestLaunchProxyDiscovery:
         config = Config()
         config.proxy_project_path = "/custom/path"
 
-        with patch("claude_with.cli._find_free_port", return_value=9999), \
-             patch("claude_with.cli._wait_for_proxy", return_value=True), \
-             patch("claude_with.cli._start_ephemeral_proxy") as mock_start, \
-             patch("claude_with.cli._build_proxy_env", return_value={}), \
-             patch("claude_with.cli._resolve_models") as mock_models, \
-             patch("claude_with.cli.Config.load", return_value=config), \
-             patch("claude_with.cli.get_api_key", return_value="testkey"), \
-             patch("claude_with.cli.subprocess.run") as mock_run:
+        with (
+            patch("claude_with.cli._find_free_port", return_value=9999),
+            patch("claude_with.cli._wait_for_proxy", return_value=True),
+            patch("claude_with.cli._start_ephemeral_proxy") as mock_start,
+            patch("claude_with.cli._build_proxy_env", return_value={}),
+            patch("claude_with.cli._resolve_models") as mock_models,
+            patch("claude_with.cli.Config.load", return_value=config),
+            patch("claude_with.cli.get_api_key", return_value="testkey"),
+            patch("claude_with.cli.subprocess.run") as mock_run,
+        ):
             mock_run.return_value = MagicMock(returncode=0)
-            mock_models.return_value = ModelTier(large="glm5.1", medium="kimi-k2.5", small="step-3.5-flash")
+            mock_models.return_value = ModelTier(
+                large="glm5.1", medium="kimi-k2.5", small="step-3.5-flash"
+            )
             with pytest.raises(SystemExit):
-                _launch("ollama", Provider.OLLAMA_CLOUD, None, None, None, None, None, [])
+                _launch(
+                    "ollama", Provider.OLLAMA_CLOUD, None, None, None, None, None, []
+                )
 
         mock_start.assert_called_once()
         assert mock_start.call_args[1].get("mode") == "dev"
