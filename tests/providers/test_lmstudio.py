@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from providers.base import ProviderConfig
@@ -73,7 +73,7 @@ def lmstudio_provider(lmstudio_config):
 
 def test_init(lmstudio_config):
     """Test provider initialization."""
-    with patch("httpx.AsyncClient"):
+    with patch("httpx2.AsyncClient"):
         provider = LMStudioProvider(lmstudio_config)
         assert provider._base_url == "http://localhost:1234/v1"
         assert provider._provider_name == "LMSTUDIO"
@@ -88,7 +88,7 @@ def test_init_uses_configurable_timeouts():
         http_write_timeout=15.0,
         http_connect_timeout=5.0,
     )
-    with patch("httpx.AsyncClient") as mock_client:
+    with patch("httpx2.AsyncClient") as mock_client:
         LMStudioProvider(config)
         call_kwargs = mock_client.call_args[1]
         timeout = call_kwargs["timeout"]
@@ -105,7 +105,7 @@ def test_init_base_url_strips_trailing_slash():
         rate_limit=10,
         rate_window=60,
     )
-    with patch("httpx.AsyncClient"):
+    with patch("httpx2.AsyncClient"):
         provider = LMStudioProvider(config)
         assert provider._base_url == "http://localhost:1234/v1"
 
@@ -202,7 +202,7 @@ async def test_stream_error_status_code(lmstudio_provider):
     mock_response.status_code = 500
     mock_response.aread = AsyncMock(return_value=b"Internal Server Error")
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "Internal Server Error", request=MagicMock(), response=mock_response
         )
     )
@@ -242,7 +242,7 @@ async def test_stream_network_error(lmstudio_provider):
             lmstudio_provider._client,
             "send",
             new_callable=AsyncMock,
-            side_effect=httpx.ConnectError("Connection refused"),
+            side_effect=httpx2.ConnectError("Connection refused"),
         ),
     ):
         events = [

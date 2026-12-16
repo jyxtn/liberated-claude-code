@@ -87,6 +87,33 @@ async def test_init_uses_configurable_timeouts():
 
 
 @pytest.mark.asyncio
+async def test_init_constructs_real_openai_client():
+    """Hostile regression: the init tests above mock AsyncOpenAI, so the timeout
+    object it receives was never really exercised. openai 3.x validates against
+    httpx2 — passing an httpx (0.x) Timeout made every real NIM request die with
+    'Invalid timeout: expected ... httpx2.Timeout, got <class httpx.Timeout>'.
+    Real client construction must succeed and preserve the configured timeouts."""
+    import httpx2
+
+    from config.nim import NimSettings
+    from providers.base import ProviderConfig
+
+    config = ProviderConfig(
+        api_key="test_key",
+        base_url="https://test.api.nvidia.com/v1",
+        http_read_timeout=600.0,
+        http_write_timeout=15.0,
+        http_connect_timeout=5.0,
+    )
+    provider = NvidiaNimProvider(config, nim_settings=NimSettings())
+    timeout = provider._client.timeout
+    assert isinstance(timeout, httpx2.Timeout)
+    assert timeout.read == 600.0
+    assert timeout.write == 15.0
+    assert timeout.connect == 5.0
+
+
+@pytest.mark.asyncio
 async def test_build_request_body(provider_config):
     """Test request body construction."""
     from config.nim import NimSettings

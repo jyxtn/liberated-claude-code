@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+import httpx2
 from loguru import logger
 
 from providers.base import BaseProvider, ProviderConfig
@@ -32,9 +32,9 @@ class LlamaCppProvider(BaseProvider):
             rate_window=config.rate_window,
             max_concurrency=config.max_concurrency,
         )
-        self._client = httpx.AsyncClient(
+        self._client = httpx2.AsyncClient(
             base_url=self._base_url,
-            timeout=httpx.Timeout(
+            timeout=httpx2.Timeout(
                 config.http_read_timeout,
                 connect=config.http_connect_timeout,
                 read=config.http_read_timeout,
@@ -106,7 +106,7 @@ class LlamaCppProvider(BaseProvider):
                 if response.status_code != 200:
                     try:
                         response.raise_for_status()
-                    except httpx.HTTPStatusError as e:
+                    except httpx2.HTTPStatusError as e:
                         text = await response.aread()
                         logger.error(
                             "{}_ERROR:{} HTTP {}: {}",

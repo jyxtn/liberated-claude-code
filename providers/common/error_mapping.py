@@ -1,6 +1,6 @@
 """Error mapping for OpenAI-compatible providers (NIM, OpenRouter, LM Studio)."""
 
-import httpx
+import httpx2
 import openai
 
 from providers.exceptions import (
@@ -24,11 +24,11 @@ def get_user_facing_error_message(
     if message:
         return message
 
-    if isinstance(e, httpx.ReadTimeout):
+    if isinstance(e, httpx2.ReadTimeout):
         if read_timeout_s is not None:
             return f"Provider request timed out after {read_timeout_s:g}s."
         return "Provider request timed out."
-    if isinstance(e, httpx.ConnectTimeout):
+    if isinstance(e, httpx2.ConnectTimeout):
         return "Could not connect to provider."
     if isinstance(e, TimeoutError):
         if read_timeout_s is not None:
@@ -85,7 +85,7 @@ def map_error(e: Exception) -> Exception:
         )
 
     # Map raw HTTPX Errors
-    if isinstance(e, httpx.HTTPStatusError):
+    if isinstance(e, httpx2.HTTPStatusError):
         status = e.response.status_code
         if status in (401, 403):
             return AuthenticationError(message, raw_error=str(e))

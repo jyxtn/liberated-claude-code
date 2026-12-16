@@ -7,6 +7,10 @@ __pycache__
 .venv
 agent_workspace
 .env
+.env.*
+.env.*.bak
+.claude-with.toml
+.DS_Store
 server.log
 server.*.log
 *.db

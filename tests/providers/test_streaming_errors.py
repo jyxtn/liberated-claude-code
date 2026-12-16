@@ -3,7 +3,7 @@
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from config.nim import NimSettings
@@ -128,7 +128,7 @@ class TestStreamingExceptionHandling:
                 provider._client.chat.completions,
                 "create",
                 new_callable=AsyncMock,
-                side_effect=httpx.ReadTimeout(""),
+                side_effect=httpx2.ReadTimeout(""),
             ),
             patch.object(
                 provider._global_rate_limiter,

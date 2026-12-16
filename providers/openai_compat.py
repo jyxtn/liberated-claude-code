@@ -6,7 +6,7 @@ from abc import abstractmethod
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
-import httpx
+import httpx2
 from loguru import logger
 from openai import AsyncOpenAI
 
@@ -48,7 +48,7 @@ class OpenAICompatibleProvider(BaseProvider):
             api_key=self._api_key,
             base_url=self._base_url,
             max_retries=0,
-            timeout=httpx.Timeout(
+            timeout=httpx2.Timeout(
                 config.http_read_timeout,
                 connect=config.http_connect_timeout,
                 read=config.http_read_timeout,

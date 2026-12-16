@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import openai
 import pytest
-from httpx import ReadTimeout, Request, Response
+from httpx2 import ReadTimeout, Request, Response
 
 from providers.common import append_request_id, get_user_facing_error_message, map_error
 from providers.exceptions import (

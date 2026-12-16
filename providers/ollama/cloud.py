@@ -8,17 +8,15 @@ This provider passes requests through with minimal transformation:
 No OpenAI format translation needed.
 """
 
-import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 from loguru import logger
 
 from providers.base import BaseProvider, ProviderConfig
-from providers.common import SSEBuilder, map_error, get_user_facing_error_message
-
+from providers.common import SSEBuilder, get_user_facing_error_message, map_error
 
 OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1"
 
@@ -36,13 +34,13 @@ class OllamaCloudProvider(BaseProvider):
         self._base_url = (config.base_url or OLLAMA_CLOUD_BASE_URL).rstrip("/")
         self._api_key = config.api_key
         self._model_map = model_map or {}
-        self._client = httpx.AsyncClient(
+        self._client = httpx2.AsyncClient(
             base_url=self._base_url,
             headers={
                 "x-api-key": self._api_key,
                 "anthropic-version": "2023-06-01",
             },
-            timeout=httpx.Timeout(
+            timeout=httpx2.Timeout(
                 config.http_read_timeout,
                 connect=config.http_connect_timeout,
             ),
@@ -88,7 +86,10 @@ class OllamaCloudProvider(BaseProvider):
             else:
                 # Content blocks
                 msg_dict["content"] = [
-                    {"type": block.type, **{k: v for k, v in block.model_dump().items() if k != "type"}}
+                    {
+                        "type": block.type,
+                        **{k: v for k, v in block.model_dump().items() if k != "type"},
+                    }
                     for block in msg.content
                 ]
             body["messages"].append(msg_dict)

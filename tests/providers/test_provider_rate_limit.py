@@ -201,7 +201,7 @@ class TestProviderRateLimiter:
     async def test_execute_with_retry_exhaust_retries_raises(self):
         """When all 429 retries exhausted, last exception is raised."""
         import openai
-        from httpx import Request, Response
+        from httpx2 import Request, Response
 
         GlobalRateLimiter.reset_instance()
         limiter = GlobalRateLimiter.get_instance(rate_limit=100, rate_window=60)
@@ -225,7 +225,7 @@ class TestProviderRateLimiter:
     async def test_execute_with_retry_succeeds_on_retry(self):
         """429 then success returns result."""
         import openai
-        from httpx import Request, Response
+        from httpx2 import Request, Response
 
         GlobalRateLimiter.reset_instance()
         limiter = GlobalRateLimiter.get_instance(rate_limit=100, rate_window=60)
