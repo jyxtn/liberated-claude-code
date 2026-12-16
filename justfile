@@ -55,6 +55,26 @@ provider-status:
 claude:
     ANTHROPIC_BASE_URL=http://localhost:8082 ANTHROPIC_API_KEY=freecc claude
 
+# Launch Claude Code from any project dir via claude-with (ephemeral proxy).
+# Usage: just cw <dir> [session-id] [extra claude args...]
+#   just cw ~/Projects/private_tunnel            # fresh session there
+#   just cw ~/Projects/private_tunnel <id>       # resume session <id>
+cw dir=".":
+    #!/bin/bash
+    set -euo pipefail
+    args=("${@:2}")
+    session=""
+    if [ ${#args[@]} -gt 0 ] && [ "${args[0]}" != -- ]; then
+        session="${args[0]}"
+        args=("${args[@]:1}")
+    fi
+    cd "{{dir}}"
+    if [ -n "$session" ]; then
+        exec claude-with nvidia -p nvidia -- --resume "$session" "${args[@]}"
+    else
+        exec claude-with nvidia -p nvidia -- "${args[@]}"
+    fi
+
 # ── Testing ──────────────────────────────────────────────────────────────────────
 
 # Run all tests

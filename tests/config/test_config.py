@@ -456,6 +456,43 @@ class TestPerModelMapping:
         assert s.resolve_model("claude-2.1") == "nvidia_nim/fallback-model"
         assert s.resolve_model("some-unknown-model") == "nvidia_nim/fallback-model"
 
+    def test_resolve_model_routable_prefix_passes_through(self):
+        """Provider-prefixed names with a routable provider pass through as-is."""
+        from config.settings import Settings
+
+        s = Settings()
+        s.model = "nvidia_nim/fallback-model"
+        s.model_haiku = "lmstudio/haiku-model"
+        assert (
+            s.resolve_model("nvidia_nim/qwen/qwen4-35b-a3b")
+            == "nvidia_nim/qwen/qwen4-35b-a3b"
+        )
+        # "haiku" substring must not trigger re-mapping of a prefixed name
+        assert (
+            s.resolve_model("lmstudio/claude-haiku-clone")
+            == "lmstudio/claude-haiku-clone"
+        )
+
+    def test_resolve_model_anthropic_prefix_is_not_routable(self):
+        """Hostile: 'anthropic/' is not a routable provider. claude-with
+        anthropic-api sets prefixed native Claude names; they must be
+        stripped and classified through MODEL_* overrides, not passed
+        through — otherwise the proxy would try to dispatch them to a
+        nonexistent 'anthropic' provider."""
+        from config.settings import Settings
+
+        s = Settings()
+        s.model = "nvidia_nim/target-model-from-settings"
+        s.model_opus = None
+        s.model_sonnet = None
+        s.model_haiku = None
+        # resolve_model returns the full prefixed string; the request layer
+        # strips the provider prefix via parse_model_name afterwards
+        assert (
+            s.resolve_model("anthropic/claude-3-haiku")
+            == "nvidia_nim/target-model-from-settings"
+        )
+
     def test_resolve_model_case_insensitive(self):
         """Model classification is case-insensitive."""
         from config.settings import Settings

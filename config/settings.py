@@ -11,6 +11,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .nim import NimSettings
 
+# Provider prefixes that make a model string routable as-is.
+_ROUTABLE_PROVIDERS = frozenset(
+    {
+        "nvidia_nim",
+        "open_router",
+        "lmstudio",
+        "llamacpp",
+        "modal",
+        "ollama_cloud",
+        "ollama_local",
+        "openai_compatible",
+    }
+)
+
 
 def _env_files() -> tuple[Path, ...]:
     """Return env file paths in priority order (later overrides earlier)."""
@@ -190,16 +204,7 @@ class Settings(BaseSettings):
     def validate_model_format(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        valid_providers = (
-            "nvidia_nim",
-            "open_router",
-            "lmstudio",
-            "llamacpp",
-            "modal",
-            "ollama_cloud",
-            "ollama_local",
-            "openai_compatible",
-        )
+        valid_providers = tuple(sorted(_ROUTABLE_PROVIDERS))
         if "/" not in v:
             raise ValueError(
                 f"Model must be prefixed with provider type. "
@@ -210,7 +215,7 @@ class Settings(BaseSettings):
         if provider not in valid_providers:
             raise ValueError(
                 f"Invalid provider: '{provider}'. "
-                f"Supported: 'nvidia_nim', 'open_router', 'lmstudio', 'llamacpp', 'modal', 'ollama_cloud', 'ollama_local', 'openai_compatible'"
+                f"Supported: {', '.join(repr(p) for p in valid_providers)}"
             )
         return v
 
@@ -247,15 +252,23 @@ class Settings(BaseSettings):
     def resolve_model(self, claude_model_name: str) -> str:
         """Resolve a Claude model name to the configured provider/model string.
 
-        If the incoming name already contains a provider prefix (e.g.
-        "openai_compatible/gemma4-26B"), return it as-is so the router can
-        dispatch it directly without re-mapping through MODEL_* vars.
+        If the incoming name already starts with a configured provider prefix
+        (e.g. "nvidia_nim/qwen/qwen4-35b-a3b"), return it as-is so the router
+        can dispatch it directly without re-mapping through MODEL_* vars.
+
+        "anthropic/" is not a routable provider — it marks a native Claude
+        model (set by claude-with anthropic-api), so it is stripped and the
+        bare name is classified through the MODEL_* overrides like any other
+        Claude model name.
 
         Otherwise, classifies by opus/sonnet/haiku keyword and returns the
         model-specific override if configured, falling back to MODEL.
         """
-        if "/" in claude_model_name:
+        provider, slash, remainder = claude_model_name.partition("/")
+        if slash and provider in _ROUTABLE_PROVIDERS:
             return claude_model_name
+        if slash and provider == "anthropic":
+            claude_model_name = remainder
         name_lower = claude_model_name.lower()
         if "opus" in name_lower and self.model_opus is not None:
             return self.model_opus
